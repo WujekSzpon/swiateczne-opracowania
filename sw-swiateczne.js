@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swiateczne-opracowania-v10';
+const CACHE_NAME = 'swiateczne-opracowania-v11';
 const APP_SHELL = [
   './',
   './manifest-swiateczne.webmanifest',
