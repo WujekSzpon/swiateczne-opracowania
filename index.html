@@ -1415,7 +1415,7 @@ const APP_CONFIG = Object.freeze({
   repositoryBase: 'https://wujekszpon.github.io/swiateczne-opracowania',
   productName: 'Świąteczne Opracowania',
   contactEmail: 'tomaszczerniuk@gmail.com',
-  reviewAppsScriptUrl: 'https://script.google.com/macros/s/AKfycbwvWlBF6u7UxVi5vCulYTtm_Z_gumekiDf_SJvlfJndHgIMjWGXsNYb0Vg6zGDa1XF_/exec',
+  reviewAppsScriptUrl: 'https://script.google.com/macros/s/AKfycbxV2ID6Cozaju8NlkSaIB0B0yNah3yLbIe2fgugAFWwaHD4ANRNniMmlue1y7S_kOZUwA/exec',
   newDays: 30
 });
 
@@ -2750,6 +2750,53 @@ function validateContactForm() {
   return '';
 }
 
+function createContactSubmissionId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID().replace(/-/g, '');
+  const bytes = new Uint8Array(24);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function contactJsonpRequest(url, parameters, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const callback = `wsgProductReviewCallback_${createContactSubmissionId()}`;
+    const script = document.createElement('script');
+    const query = new URLSearchParams({...parameters, callback});
+    let settled = false;
+    const cleanup = () => { clearTimeout(timer); delete globalThis[callback]; script.remove(); };
+    const finish = (handler, value) => { if (settled) return; settled = true; cleanup(); handler(value); };
+    const timer = setTimeout(() => finish(reject, new Error('Usługa formularza nie odpowiedziała. Spróbuj ponownie za chwilę.')), timeoutMs);
+    globalThis[callback] = data => finish(resolve, data);
+    script.onerror = () => finish(reject, new Error('Nie udało się połączyć z usługą formularza. Sprawdź internet i spróbuj ponownie.'));
+    script.src = `${url}${url.includes('?') ? '&' : '?'}${query.toString()}`;
+    document.head.appendChild(script);
+  });
+}
+
+function waitForContactReceipt(milliseconds) { return new Promise(resolve => setTimeout(resolve, milliseconds)); }
+
+async function confirmContactReceipt(url, submissionId) {
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const receipt = await contactJsonpRequest(url, {action:'status', token:REVIEW_FORM_TOKEN, id:submissionId}, 7000);
+    if (receipt?.status === 'delivered' && receipt.ok === true) return receipt;
+    if (receipt?.status === 'failed' || receipt?.ok === false) throw new Error(receipt?.error || 'Usługa odrzuciła wiadomość. Sprawdź dane i spróbuj ponownie.');
+    await waitForContactReceipt(1100);
+  }
+  throw new Error('Nie udało się potwierdzić odbioru wiadomości. Nie wysyłaj jej od razu ponownie — odczekaj chwilę i spróbuj jeszcze raz.');
+}
+
+async function submitContactWithReceipt(url, payload) {
+  const health = await contactJsonpRequest(url, {action:'health', token:REVIEW_FORM_TOKEN}, 8000);
+  if (!health?.ok || health?.supportsReceipts !== true) throw new Error('Usługa formularza jest nieaktualna lub chwilowo niedostępna. Spróbuj ponownie później.');
+  setContactStatus('Wysyłam wiadomość…');
+  await fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});
+  setContactStatus('Wiadomość wysłana. Czekam na potwierdzenie odbioru…');
+  return confirmContactReceipt(url, payload.submissionId);
+}
+
+
 async function sendContactViaGoogle() {
   const error = validateContactForm();
   if (error) return setContactStatus(error, true);
@@ -2760,6 +2807,7 @@ async function sendContactViaGoogle() {
 
   const payload = {
     token: REVIEW_FORM_TOKEN,
+    submissionId: createContactSubmissionId(),
     formType: 'contact',
     product: REVIEW_PRODUCT,
     name: document.getElementById('contact-name').value.trim(),
@@ -2779,11 +2827,11 @@ async function sendContactViaGoogle() {
   button.innerHTML = '<i class="ti ti-loader-2" aria-hidden="true"></i><span>WYSYŁANIE…</span>';
   setContactStatus('Przekazuję wiadomość do wysłania…');
   try {
-    await fetch(url, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(payload)});
+    await submitContactWithReceipt(url, payload);
     localStorage.setItem(CONTACT_COOLDOWN_STORAGE_KEY, String(Date.now()));
-    setContactStatus('Wiadomość została przekazana do wysłania. Dziękuję!');
-  } catch (_) {
-    setContactStatus('Nie udało się połączyć z formularzem. Sprawdź połączenie z internetem.', true);
+    setContactStatus('Wiadomość została wysłana i serwer potwierdził odbiór. Dziękuję!');
+  } catch (error) {
+    setContactStatus(error.message || 'Nie udało się potwierdzić odbioru wiadomości.', true);
   } finally {
     button.disabled = false;
     button.innerHTML = '<i class="ti ti-send" aria-hidden="true"></i><span>WYŚLIJ WIADOMOŚĆ</span>';
