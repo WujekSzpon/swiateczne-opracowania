@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swiateczne-opracowania-v11';
+const CACHE_NAME = 'swiateczne-opracowania-v12';
 const APP_SHELL = [
   './',
   './manifest-swiateczne.webmanifest',
@@ -39,7 +39,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
+    caches.match(event.request).then(cached => cached || fetch(event.request, {cache: url.pathname.includes('/okladki/') ? 'reload' : 'default'}).then(response => {
       if (response.ok) {
         const copy = response.clone();
         caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
